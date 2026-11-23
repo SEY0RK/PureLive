@@ -1,14 +1,21 @@
 import 'dart:async';
+import 'dart:developer';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:live_core/live_core.dart';
 import 'package:live_ui/live_ui.dart';
 import 'package:pure_live/app/services.dart';
+import 'package:pure_live/features/account/platform_web_cookies.dart';
+import 'package:pure_live/features/account/platform_web_login.dart';
 import 'package:pure_live/i18n/i18n.dart';
 import 'package:pure_live/routes/app_navigator.dart';
 import 'package:pure_live/shared/in_app_web.dart';
 import 'package:pure_live/shared/rooms/room_texts.dart';
+
+/// How long the page waits for the platform's stored login to be written
+/// into the in-app browser before it opens anyway (signed out).
+const Duration _cookieSyncTimeout = Duration(seconds: 2);
 
 /// A web search to open (3.x `WebSearchLaunchRequest`).
 @immutable
@@ -62,9 +69,22 @@ final class WebSearchRequest {
 /// Without an in-app WebView (Linux, a Windows without WebView2) the page
 /// sends the search to the system browser and says how to come back: copy
 /// the room's link and paste it into the search field (c7).
+///
+/// The platform's stored login goes into the in-app browser before the page
+/// opens ([syncStoredCookieToWeb]), so the page shows the sign-in the
+/// account page shows: the WebView has cookies of its own, and without them
+/// Douyin's web search said "not signed in" while the settings said signed
+/// in (K01.3).
 class WebSearchView extends ConsumerStatefulWidget {
   /// Creates the page for the route [arguments].
-  const new({required this.arguments, this.openExternal, this.inApp, this.openRoom, super.key});
+  const new({
+    required this.arguments,
+    this.openExternal,
+    this.inApp,
+    this.openRoom,
+    this.prepareBrowser,
+    super.key,
+  });
 
   /// The route arguments.
   final Object? arguments;
@@ -79,12 +99,19 @@ class WebSearchView extends ConsumerStatefulWidget {
   /// Opens a room; null uses [AppNavigator.toLiveRoomDetail].
   final Future<void> Function(LiveRoom room)? openRoom;
 
+  /// Puts a platform's stored login into the in-app browser for the
+  /// addresses its pages use, before the page opens; null reads the store
+  /// and uses [syncStoredCookieToWeb]. Tests replace it (there is no
+  /// WebView).
+  final Future<void> Function(String platform, List<Uri> domains)? prepareBrowser;
+
   @override
   ConsumerState<WebSearchView> createState() => _WebSearchViewState();
 }
 
 class _WebSearchViewState extends ConsumerState<WebSearchView> {
   late final WebSearchRequest? _request = WebSearchRequest.parse(widget.arguments);
+  late final Future<void> _prepared = _prepareBrowser();
   late Uri? _current = _request?.uri;
   bool _opening = false;
   RoomLink? _found;
@@ -104,6 +131,44 @@ class _WebSearchViewState extends ConsumerState<WebSearchView> {
         if (mounted) unawaited(_openExternal(request.uri));
       });
     }
+  }
+
+  /// Copies the platform's stored login into the in-app browser, so its
+  /// page shows the account page's sign-in (K01.3). A failure is logged and
+  /// the page opens signed out, as it did before.
+  Future<void> _prepareBrowser() async {
+    final request = _request;
+    if (request == null || !_inApp) return;
+    try {
+      final domains = _cookieDomains(request.platform, request.uri);
+      final prepare = widget.prepareBrowser;
+      if (prepare != null) {
+        await prepare(request.platform, domains);
+        return;
+      }
+      if (!InAppWeb.available) return;
+      final cookie = ref.read(storeProvider).secrets.cookieFor(request.platform) ?? '';
+      if (cookie.isEmpty) return;
+      // The page opens even when the browser's cookie store does not
+      // answer: signed out, as it did before.
+      await syncStoredCookieToWeb(
+        platform: request.platform,
+        domains: domains,
+        cookie: cookie,
+      ).timeout(_cookieSyncTimeout);
+    } on Object catch (error) {
+      log('Copying the stored login into the in-app browser failed: $error', name: 'WebSearch');
+    }
+  }
+
+  /// Where the platform's cookies live: its sign-in page's addresses, so a
+  /// later sign-in there sees the copied login, and [page]'s own host.
+  List<Uri> _cookieDomains(String platform, Uri page) {
+    final hosts = <String>{
+      for (final uri in platformWebLogins[platform]?.domains ?? const <Uri>[]) uri.host.toLowerCase(),
+      page.host.toLowerCase(),
+    };
+    return [for (final host in hosts) Uri.https(host)];
   }
 
   /// A page was shown: the bar names its room, unless the user closed the
@@ -192,12 +257,19 @@ class _WebSearchViewState extends ConsumerState<WebSearchView> {
                 builder: (context, constraints) => Stack(
                   children: [
                     Positioned.fill(
-                      child: InAppWebPage(
-                        initial: request.uri,
-                        desktopSite: true,
-                        progressHeight: 4,
-                        onPage: (uri) => unawaited(_pageShown(uri)),
-                        failureBuilder: _failure,
+                      // The stored login first: the page opens already
+                      // signed in (K01.3), a moment's blank before it.
+                      child: FutureBuilder<void>(
+                        future: _prepared,
+                        builder: (context, snapshot) => snapshot.connectionState == ConnectionState.done
+                            ? InAppWebPage(
+                                initial: request.uri,
+                                desktopSite: true,
+                                progressHeight: 4,
+                                onPage: (uri) => unawaited(_pageShown(uri)),
+                                failureBuilder: _failure,
+                              )
+                            : const SizedBox.expand(),
                       ),
                     ),
                     if (_found case final link?)
