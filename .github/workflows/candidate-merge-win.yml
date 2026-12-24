@@ -1,4 +1,4 @@
-name: Candidate Windows (merge follows)
+name: 构建 PureLive 关注列表合并版（Windows 便携版）
 
 # Builds the portable Windows zip of ai/merge-follows-union for verification:
 #   * unzip into its own empty folder: the app keeps its data in UserData
@@ -13,9 +13,17 @@ name: Candidate Windows (merge follows)
 
 on:
   workflow_dispatch:
+    inputs:
+      note:
+        description: '本次改了什么（中文一句话，会显示在构建标题里）'
+        required: false
+        default: ''
+        type: string
+
+run-name: "PureLive Windows 候选构建 #${{ github.run_number }} · ${{ inputs.note || '未填写备注' }}"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: candidate-merge-win-${{ github.ref }}
@@ -110,23 +118,3 @@ jobs:
             build/release/*.zip
             build/release/SHA256SUMS.txt
           if-no-files-found: error
-
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: candidate-merge-win-${{ github.run_number }}
-          name: PureLive 5.6.5 关注列表合并 candidate Windows ${{ github.run_number }}
-          prerelease: true
-          body: |
-            5.6.5 加上「关注列表合并」的 Windows 便携版（分支 `ai/merge-follows-union`，提交 `${{ github.sha }}`）。
-
-            解压到**单独的空文件夹**再运行 `pure_live.exe`；数据写在 exe 旁的 `UserData`，不会动已安装的正式版。
-
-            - 从备份或设备同步恢复关注列表时，可以在「覆盖」和「合并」之间选
-            - 合并按身份去重、本地优先，预览显示合并后的数量，本机已有项不会被移除
-            - 两个恢复对话框默认都是「合并」；协议报文、sections 和 3.x 保持一致
-
-            未做代码签名，首次运行 SmartScreen 会提示「未知发布者」，选「更多信息 → 仍要运行」。
-            与正式版共用单实例：正式版开着时便携版会直接退出，先完全退出正式版再跑。
-          files: |
-            build/release/*.zip
-            build/release/SHA256SUMS.txt
