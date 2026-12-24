@@ -1,4 +1,4 @@
-name: Candidate Android (merge follows)
+name: 构建 PureLive 关注列表合并版（Android）
 
 # Builds a candidate APK of ai/merge-follows-union for on-device verification:
 #   * package com.mystyle.purelive.candidate, so it lives next to the release
@@ -15,9 +15,17 @@ name: Candidate Android (merge follows)
 
 on:
   workflow_dispatch:
+    inputs:
+      note:
+        description: '本次改了什么（中文一句话，会显示在构建标题里）'
+        required: false
+        default: ''
+        type: string
+
+run-name: "PureLive Android 候选构建 #${{ github.run_number }} · ${{ inputs.note || '未填写备注' }}"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: candidate-merge-${{ github.ref }}
@@ -154,20 +162,3 @@ jobs:
             apps/pure_live/build/app/outputs/flutter-apk/*.apk
             apps/pure_live/build/app/outputs/flutter-apk/SHA256SUMS.txt
           if-no-files-found: error
-
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: candidate-merge-${{ github.run_number }}
-          name: PureLive 5.6.5 关注列表合并 candidate ${{ github.run_number }}
-          prerelease: true
-          body: |
-            5.6.5 加上「关注列表合并」的验证包（分支 `ai/merge-follows-union`，提交 `${{ github.sha }}`）。
-
-            - 从备份或设备同步恢复关注列表时，可以在「覆盖」和「合并」之间选
-            - 合并按身份去重、本地优先，预览显示合并后的数量，本机已有项不会被移除
-            - 两个恢复对话框默认都是「合并」；协议报文、sections 和 3.x 保持一致
-
-            包名 `com.mystyle.purelive.candidate`，可与正式版共存，数据互相独立。只用于真机验证，不是发布包。
-          files: |
-            apps/pure_live/build/app/outputs/flutter-apk/*.apk
-            apps/pure_live/build/app/outputs/flutter-apk/SHA256SUMS.txt
